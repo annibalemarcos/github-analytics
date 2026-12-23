@@ -134,6 +134,7 @@
         </span>
       </button>
       <span class="repo-actions">
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('repository_files', name=r.name) }}" title="Navegar e editar arquivos de {{ r.name }}" aria-label="Navegar e editar arquivos de {{ r.name }}"><i class="bi bi-code-square"></i></a>
         <button type="button" class="btn btn-sm btn-outline-success" data-repo-action="upload" data-repo-name="{{ r.name }}" title="Enviar ou atualizar arquivos em {{ r.name }}" aria-label="Enviar ou atualizar arquivos em {{ r.name }}"><i class="bi bi-upload"></i></button>
         <button type="button" class="btn btn-sm btn-outline-primary" data-repo-action="edit" data-repo-name="{{ r.name }}" data-repo-description="{{ r.description or '' }}" data-repo-private="{{ 'true' if r.private else 'false' }}" title="Editar {{ r.name }}" aria-label="Editar {{ r.name }}"><i class="bi bi-pencil"></i></button>
         <button type="button" class="btn btn-sm btn-outline-danger" data-repo-action="delete" data-repo-name="{{ r.name }}" title="Excluir {{ r.name }}" aria-label="Excluir {{ r.name }}"><i class="bi bi-trash"></i></button>

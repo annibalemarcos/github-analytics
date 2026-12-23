@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Arquivos · {{ name }} · GitHub Analytics{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary btn-sm" title="Voltar ao dashboard"><i class="bi bi-arrow-left"></i></a>
+  <h1 class="h4 mb-0">📁 {{ name }} <span class="text-body-secondary">/ arquivos</span></h1>
+  <div class="ms-auto d-flex align-items-center gap-2">
+    <label class="small text-body-secondary" for="repoFileBranch">Branch</label>
+    <select class="form-select form-select-sm repo-branch-select" id="repoFileBranch" aria-label="Branch"></select>
+    <button class="btn btn-outline-secondary btn-sm" type="button" id="repoFilesReload" title="Atualizar arquivos"><i class="bi bi-arrow-clockwise"></i></button>
+  </div>
+</div>
+<div class="alert d-none" id="repoFilesAlert" role="alert"></div>
+<div class="row g-3">
+  <div class="col-lg-4 col-xl-3">
+    <div class="card mb-3">
+      <div class="card-header d-flex align-items-center justify-content-between"><span>📂 Arquivos</span><button type="button" class="btn btn-sm btn-primary" id="repoFileNew"><i class="bi bi-plus-lg"></i> Novo</button></div>
+      <div class="card-body p-2">
+        <input type="search" class="form-control form-control-sm mb-2" id="repoFileSearch" placeholder="Filtrar caminhos…" aria-label="Filtrar arquivos">
+        <div class="repo-file-list" id="repoFileList"><div class="small text-body-secondary p-2">Carregando arquivos…</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">🕒 Histórico da branch</div>
+      <div class="list-group list-group-flush" id="repoFileHistory"><div class="small text-body-secondary p-3">Carregando commits…</div></div>
+    </div>
+  </div>
+  <div class="col-lg-8 col-xl-9">
+    <div class="card">
+      <div class="card-header d-flex flex-wrap align-items-center gap-2">
+        <span class="fw-semibold" id="repoEditorHeading">Selecione um arquivo ou crie um novo</span>
+        <button type="button" class="btn btn-sm btn-outline-danger ms-auto d-none" id="repoFileDelete"><i class="bi bi-trash"></i> Marcar para exclusão</button>
+      </div>
+      <div class="card-body">
+        <div class="mb-2"><label class="form-label" for="repoEditorPath">Caminho no repositório</label><input class="form-control form-control-sm font-monospace" id="repoEditorPath" placeholder="ex.: src/app.py" disabled></div>
+        <div class="row g-3">
+          <div class="col-xl-6"><label class="form-label" for="repoEditorContent">Conteúdo UTF-8</label><textarea class="form-control repo-editor font-monospace" id="repoEditorContent" spellcheck="false" disabled></textarea><div class="form-text">Editor de texto para arquivos de até 1 MB. O conteúdo só vai ao GitHub após criar o commit.</div></div>
+          <div class="col-xl-6"><div class="d-flex justify-content-between align-items-center"><label class="form-label mb-2">Diff da alteração</label><span class="small text-body-secondary" id="repoDiffStatus">Sem alterações pendentes</span></div><pre class="repo-diff font-monospace" id="repoDiff"><span class="text-body-secondary">A comparação aparecerá aqui.</span></pre></div>
+        </div>
+        <hr>
+        <div class="row g-2 align-items-end">
+          <div class="col-md-8"><label class="form-label" for="repoCommitMessage">Mensagem do commit</label><input class="form-control" id="repoCommitMessage" maxlength="200" value="Atualizar arquivos pelo GitHub Analytics"></div>
+          <div class="col-md-4 d-grid"><button type="button" class="btn btn-success" id="repoCommitButton" disabled><i class="bi bi-check2-circle"></i> Criar commit</button></div>
+        </div>
+        <div class="operation-progress d-none mt-3" id="repoEditorProgress"><div class="small text-body-secondary mb-1" data-progress-label></div><div class="progress" role="progressbar" aria-label="Progresso do commit"><div class="progress-bar"></div></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>window.GA = {autoRefresh: 0, page: "repo_files", repoName: {{ name|tojson }}};</script>{% endblock %}

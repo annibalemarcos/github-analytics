@@ -1,6 +1,7 @@
 """GitHub Analytics - dashboard local em Flask. Acesse http://localhost:5551"""
 import hashlib
 import base64
+import difflib
 import os
 import re
 import secrets
@@ -382,6 +383,14 @@ def repository(name):
     return render_template("repository.html", repo=repo, payload=payload, baseline=ctx["baseline"], s=s)
 
 
+@app.route("/repo/<name>/files")
+@login_required
+def repository_files(name):
+    if not NAME_RE.fullmatch(name):
+        abort(404)
+    return render_template("repo_files.html", name=name)
+
+
 @app.route("/api/history/<name>")
 @login_required
 def api_history(name):
@@ -573,6 +582,179 @@ def api_repo_upload(name):
             client.mutate("POST", f"/repos/{owner}/{name}/git/refs", {"ref": f"refs/heads/{branch}", "sha": new_commit["data"]["sha"]})
         _invalidate_github_data()
         return jsonify(ok=True, count=len(contents), commit=new_commit["data"].get("html_url"))
+    except gh.GitHubError as exc:
+        return _repo_manager_error(exc)
+
+
+def _valid_repo_file_path(path):
+    if not isinstance(path, str) or not path or len(path) > 500 or "\\" in path or "\x00" in path:
+        return False
+    parts = path.split("/")
+    return not path.startswith("/") and all(part not in ("", ".", "..") for part in parts)
+
+
+def _repo_api_client(name):
+    if not NAME_RE.fullmatch(name):
+        raise gh.GitHubError("Nome de repositório inválido.", 400)
+    client, owner = _repo_manager_client()
+    repo = client.get(f"/repos/{owner}/{name}")
+    if repo["status"] != 200:
+        raise gh.GitHubError("Repositório não encontrado ou sem permissão.", repo["status"])
+    return client, owner, repo["data"]
+
+
+@app.route("/api/repos/<name>/branches")
+@login_required
+def api_repo_branches(name):
+    try:
+        client, owner, repo = _repo_api_client(name)
+        result = client.get(f"/repos/{owner}/{name}/branches", {"per_page": 100})
+        if result["status"] != 200:
+            raise gh.GitHubError("Não foi possível carregar as branches.", result["status"])
+        return jsonify(ok=True, default=repo.get("default_branch"), branches=[{"name": b["name"], "sha": b["commit"]["sha"], "protected": b.get("protected", False)} for b in result["data"] or []])
+    except gh.GitHubError as exc:
+        return _repo_manager_error(exc)
+
+
+@app.route("/api/repos/<name>/tree")
+@login_required
+def api_repo_tree(name):
+    branch = request.args.get("branch", "").strip()
+    if not branch or len(branch) > 250:
+        return jsonify(ok=False, error="Branch inválida."), 400
+    try:
+        client, owner, _ = _repo_api_client(name)
+        ref = client.get(f"/repos/{owner}/{name}/git/ref/heads/{gh.quote(branch, safe='')}")
+        if ref["status"] != 200:
+            raise gh.GitHubError("Branch não encontrada.", ref["status"])
+        result = client.get(f"/repos/{owner}/{name}/git/trees/{ref['data']['object']['sha']}", {"recursive": 1})
+        if result["status"] != 200:
+            raise gh.GitHubError("Não foi possível carregar os arquivos da branch.", result["status"])
+        files = [{"path": item["path"], "size": item.get("size", 0), "sha": item.get("sha")}
+                 for item in result["data"].get("tree", []) if item.get("type") == "blob"]
+        return jsonify(ok=True, files=files, head_sha=ref["data"]["object"]["sha"], truncated=result["data"].get("truncated", False))
+    except gh.GitHubError as exc:
+        return _repo_manager_error(exc)
+
+
+@app.route("/api/repos/<name>/file")
+@login_required
+def api_repo_file(name):
+    path = request.args.get("path", "")
+    branch = request.args.get("branch", "").strip()
+    if not _valid_repo_file_path(path) or not branch:
+        return jsonify(ok=False, error="Caminho ou branch inválidos."), 400
+    try:
+        client, owner, _ = _repo_api_client(name)
+        result = client.get(f"/repos/{owner}/{name}/contents/{gh.quote(path, safe='/')}", {"ref": branch})
+        if result["status"] != 200:
+            raise gh.GitHubError("Não foi possível abrir o arquivo.", result["status"])
+        item = result["data"]
+        if item.get("type") != "file" or item.get("encoding") != "base64":
+            raise gh.GitHubError("Este item não é um arquivo de texto que o editor possa abrir.")
+        if item.get("size", 0) > 1024 * 1024:
+            raise gh.GitHubError("O editor abre arquivos de até 1 MB.")
+        try:
+            content = base64.b64decode(item.get("content", "")).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            raise gh.GitHubError("Este arquivo não parece ser texto UTF-8. Arquivos binários não podem ser editados aqui.")
+        return jsonify(ok=True, path=path, content=content, sha=item.get("sha"))
+    except gh.GitHubError as exc:
+        return _repo_manager_error(exc)
+
+
+@app.route("/api/repos/<name>/diff", methods=["POST"])
+@login_required
+def api_repo_diff(name):
+    data = request.get_json(silent=True) or {}
+    path = data.get("path", "")
+    old = data.get("old", "")
+    new = data.get("new", "")
+    if not _valid_repo_file_path(path) or not isinstance(old, str) or not isinstance(new, str):
+        return jsonify(ok=False, error="Arquivo ou conteúdo inválido."), 400
+    if len(old.encode("utf-8")) > 1024 * 1024 or len(new.encode("utf-8")) > 1024 * 1024:
+        return jsonify(ok=False, error="O editor abre arquivos de até 1 MB."), 400
+    def diff_lines(content):
+        lines = content.splitlines(keepends=True)
+        if content and not content.endswith(("\n", "\r")):
+            lines[-1] += "\x00GA_NO_EOL"
+        return [line.rstrip("\r\n") + "\n" for line in lines]
+
+    raw_diff = difflib.unified_diff(diff_lines(old), diff_lines(new), fromfile="a/" + path,
+                                    tofile="b/" + path, lineterm="\n")
+    output = []
+    for line in raw_diff:
+        if "\x00GA_NO_EOL" in line:
+            output.append(line.replace("\x00GA_NO_EOL", "").rstrip("\n"))
+            output.append("\\ No newline at end of file")
+        else:
+            output.append(line.rstrip("\n"))
+    diff = "\n".join(output) + ("\n" if output else "")
+    return jsonify(ok=True, diff=diff)
+
+
+@app.route("/api/repos/<name>/history")
+@login_required
+def api_repo_history(name):
+    branch = request.args.get("branch", "").strip()
+    if not branch:
+        return jsonify(ok=False, error="Branch inválida."), 400
+    try:
+        client, owner, _ = _repo_api_client(name)
+        result = client.get(f"/repos/{owner}/{name}/commits", {"sha": branch, "per_page": 30})
+        if result["status"] != 200:
+            raise gh.GitHubError("Não foi possível carregar o histórico.", result["status"])
+        commits = [{"sha": c["sha"], "message": c["commit"]["message"].splitlines()[0],
+                    "author": (c.get("author") or {}).get("login") or c["commit"]["author"].get("name", "Autor desconhecido"),
+                    "date": c["commit"]["author"].get("date"), "url": c.get("html_url")} for c in result["data"] or []]
+        return jsonify(ok=True, commits=commits)
+    except gh.GitHubError as exc:
+        return _repo_manager_error(exc)
+
+
+@app.route("/api/repos/<name>/commit", methods=["POST"])
+@login_required
+def api_repo_commit(name):
+    data = request.get_json(silent=True) or {}
+    branch = (data.get("branch") or "").strip()
+    message = (data.get("message") or "").strip()[:200]
+    changes = data.get("changes")
+    if not branch or len(branch) > 250 or not message or not isinstance(changes, list) or not 1 <= len(changes) <= 50:
+        return jsonify(ok=False, error="Informe branch, mensagem e de 1 a 50 alterações."), 400
+    for change in changes:
+        if not isinstance(change, dict) or not _valid_repo_file_path(change.get("path")) or change.get("action") not in ("upsert", "delete"):
+            return jsonify(ok=False, error="Uma alteração contém caminho ou ação inválidos."), 400
+        if change["action"] == "upsert" and (not isinstance(change.get("content"), str) or len(change["content"].encode("utf-8")) > 1024 * 1024):
+            return jsonify(ok=False, error=f"Conteúdo ausente ou acima de 1 MB em {change['path']}."), 400
+    if len({change["path"] for change in changes}) != len(changes):
+        return jsonify(ok=False, error="Há caminhos duplicados na lista de alterações."), 400
+    try:
+        client, owner, _ = _repo_api_client(name)
+        branch_path = gh.quote(branch, safe="")
+        ref_path = f"/repos/{owner}/{name}/git/ref/heads/{branch_path}"
+        ref = client.get(ref_path)
+        if ref["status"] != 200:
+            raise gh.GitHubError("Branch não encontrada.", ref["status"])
+        parent_sha = ref["data"]["object"]["sha"]
+        if data.get("expected_sha") != parent_sha:
+            return jsonify(ok=False, error="A branch mudou desde que você abriu o editor. Recarregue os arquivos antes de criar o commit."), 409
+        current = client.get(f"/repos/{owner}/{name}/git/commits/{parent_sha}")
+        if current["status"] != 200:
+            raise gh.GitHubError("Não foi possível ler o commit atual.", current["status"])
+        tree_entries = []
+        for change in changes:
+            if change["action"] == "delete":
+                tree_entries.append({"path": change["path"], "mode": "100644", "type": "blob", "sha": None})
+            else:
+                content = base64.b64encode(change["content"].encode("utf-8")).decode("ascii")
+                blob = client.mutate("POST", f"/repos/{owner}/{name}/git/blobs", {"content": content, "encoding": "base64"})
+                tree_entries.append({"path": change["path"], "mode": "100644", "type": "blob", "sha": blob["data"]["sha"]})
+        tree = client.mutate("POST", f"/repos/{owner}/{name}/git/trees", {"base_tree": current["data"]["tree"]["sha"], "tree": tree_entries})
+        commit = client.mutate("POST", f"/repos/{owner}/{name}/git/commits", {"message": message,
+                                "tree": tree["data"]["sha"], "parents": [parent_sha]})
+        client.mutate("PATCH", ref_path, {"sha": commit["data"]["sha"], "force": False})
+        _invalidate_github_data()
+        return jsonify(ok=True, sha=commit["data"]["sha"], url=commit["data"].get("html_url"))
     except gh.GitHubError as exc:
         return _repo_manager_error(exc)
 

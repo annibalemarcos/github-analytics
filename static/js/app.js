@@ -246,6 +246,178 @@
     });
   }
 
+  if (GA.page === "repo_files") {
+    const repoName = GA.repoName;
+    const branchSelect = $("#repoFileBranch");
+    const fileList = $("#repoFileList");
+    const historyList = $("#repoFileHistory");
+    const pathInput = $("#repoEditorPath");
+    const contentInput = $("#repoEditorContent");
+    const diffBox = $("#repoDiff");
+    const diffStatus = $("#repoDiffStatus");
+    const saveButton = $("#repoCommitButton");
+    const deleteButton = $("#repoFileDelete");
+    const alertBox = $("#repoFilesAlert");
+    const state = { headSha: "", files: [], path: "", original: "", mode: "", deleted: false, timer: null };
+    const repoApi = async (endpoint, options = {}) => {
+      const response = await fetch(`/api/repos/${encodeURIComponent(repoName)}/${endpoint}`, options);
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || "A operação falhou.");
+      return result;
+    };
+    const showRepoFilesError = (message) => { alertBox.textContent = message; alertBox.className = "alert alert-danger"; };
+    const clearRepoFilesError = () => { alertBox.className = "alert d-none"; };
+    const hasEditorChanges = () => state.deleted || (state.mode === "new" && (pathInput.value.trim() || contentInput.value)) || (state.mode === "edit" && contentInput.value !== state.original);
+    const resetEditor = () => {
+      state.path = ""; state.original = ""; state.mode = ""; state.deleted = false;
+      pathInput.value = ""; pathInput.disabled = true; contentInput.value = ""; contentInput.disabled = true;
+      deleteButton.classList.add("d-none");
+      $("#repoEditorHeading").textContent = "Selecione um arquivo ou crie um novo";
+      diffBox.replaceChildren(); const note = document.createElement("span"); note.className = "text-body-secondary"; note.textContent = "A comparação aparecerá aqui."; diffBox.appendChild(note);
+      diffStatus.textContent = "Sem alterações pendentes"; saveButton.disabled = true;
+    };
+    const renderDiff = (diff) => {
+      diffBox.replaceChildren();
+      if (!diff) {
+        const note = document.createElement("span"); note.className = "text-body-secondary"; note.textContent = "Sem alterações pendentes."; diffBox.appendChild(note);
+        diffStatus.textContent = "Sem alterações pendentes"; saveButton.disabled = true; return;
+      }
+      diff.split("\n").forEach((line, index, lines) => {
+        if (index === lines.length - 1 && line === "") return;
+        const span = document.createElement("span"); span.className = "repo-diff-line";
+        if (line.startsWith("+") && !line.startsWith("+++")) span.classList.add("repo-diff-add");
+        else if (line.startsWith("-") && !line.startsWith("---")) span.classList.add("repo-diff-remove");
+        else if (line.startsWith("@@") || line.startsWith("---") || line.startsWith("+++")) span.classList.add("repo-diff-meta");
+        span.textContent = line || " "; diffBox.appendChild(span);
+      });
+      diffStatus.textContent = "Alterações pendentes"; saveButton.disabled = false;
+    };
+    const updateDiff = async () => {
+      if (state.mode === "new") state.path = pathInput.value.trim();
+      if (!state.path || state.deleted) {
+        if (state.deleted) {
+          const removed = state.original.split("\n").map((line) => "-" + line).join("\n");
+          renderDiff(`--- a/${state.path}\n+++ /dev/null\n${removed}`);
+        } else renderDiff("");
+        return;
+      }
+      if (state.mode === "new" && !contentInput.value) {
+        renderDiff(`--- /dev/null\n+++ b/${state.path}\n@@ -0,0 +0,0 @@`); return;
+      }
+      try {
+        const result = await repoApi("diff", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify({ path: state.path, old: state.original, new: contentInput.value }) });
+        renderDiff(result.diff);
+      } catch (error) { showRepoFilesError(error.message); }
+    };
+    const scheduleDiff = () => { clearTimeout(state.timer); state.timer = setTimeout(updateDiff, 250); };
+    const renderFileList = () => {
+      const filter = $("#repoFileSearch").value.trim().toLowerCase();
+      fileList.replaceChildren();
+      const matches = state.files.filter((file) => file.path.toLowerCase().includes(filter));
+      if (!matches.length) { const empty = document.createElement("div"); empty.className = "small text-body-secondary p-2"; empty.textContent = filter ? "Nenhum caminho corresponde à busca." : "Esta branch não tem arquivos."; fileList.appendChild(empty); return; }
+      matches.forEach((file) => {
+        const button = document.createElement("button"); button.type = "button"; button.className = "repo-file-link" + (file.path === state.path ? " active" : "");
+        button.textContent = file.path; button.title = `${file.path} · ${Number(file.size || 0).toLocaleString("pt-BR")} bytes`;
+        button.addEventListener("click", () => openFile(file.path)); fileList.appendChild(button);
+      });
+    };
+    const openFile = async (path) => {
+      if (hasEditorChanges() && path !== state.path && !confirm("Descartar as alterações locais não commitadas e abrir outro arquivo?")) return;
+      clearRepoFilesError(); resetEditor();
+      try {
+        const result = await repoApi(`file?branch=${encodeURIComponent(branchSelect.value)}&path=${encodeURIComponent(path)}`);
+        state.path = path; state.original = result.content; state.mode = "edit";
+        pathInput.disabled = false; pathInput.readOnly = true; pathInput.value = path;
+        contentInput.disabled = false; contentInput.value = result.content;
+        deleteButton.classList.remove("d-none");
+        $("#repoEditorHeading").textContent = path;
+        renderFileList(); renderDiff("");
+      } catch (error) { showRepoFilesError(error.message); }
+    };
+    const loadTreeAndHistory = async () => {
+      clearRepoFilesError(); resetEditor();
+      fileList.innerHTML = '<div class="small text-body-secondary p-2">Carregando arquivos…</div>';
+      historyList.innerHTML = '<div class="small text-body-secondary p-3">Carregando commits…</div>';
+      try {
+        const [tree, history] = await Promise.all([
+          repoApi(`tree?branch=${encodeURIComponent(branchSelect.value)}`),
+          repoApi(`history?branch=${encodeURIComponent(branchSelect.value)}`)
+        ]);
+        state.headSha = tree.head_sha; state.files = tree.files;
+        renderFileList();
+        if (tree.truncated) showRepoFilesError("A API limitou a árvore de arquivos retornada. Use a busca para localizar entre os caminhos carregados.");
+        historyList.replaceChildren();
+        if (!history.commits.length) { const empty = document.createElement("div"); empty.className = "small text-body-secondary p-3"; empty.textContent = "Nenhum commit nesta branch."; historyList.appendChild(empty); }
+        history.commits.forEach((commit) => {
+          const link = document.createElement("a"); link.className = "list-group-item list-group-item-action py-2"; link.href = commit.url || "#"; link.target = "_blank"; link.rel = "noopener noreferrer";
+          const message = document.createElement("div"); message.className = "repo-history-message small fw-semibold"; message.textContent = commit.message;
+          const meta = document.createElement("div"); meta.className = "small text-body-secondary";
+          const date = commit.date ? new Date(commit.date).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "";
+          meta.textContent = `${commit.author} · ${date} · ${commit.sha.slice(0, 7)}`;
+          link.append(message, meta); historyList.appendChild(link);
+        });
+      } catch (error) { fileList.replaceChildren(); historyList.replaceChildren(); showRepoFilesError(error.message); }
+    };
+    const loadBranches = async () => {
+      try {
+        const result = await repoApi("branches");
+        branchSelect.replaceChildren();
+        result.branches.forEach((branch) => {
+          const option = document.createElement("option"); option.value = branch.name; option.textContent = branch.name + (branch.protected ? " 🔒" : ""); option.dataset.sha = branch.sha;
+          branchSelect.appendChild(option);
+        });
+        if (!result.branches.length) throw new Error("Este repositório ainda não tem branches.");
+        branchSelect.value = result.default || result.branches[0].name;
+        await loadTreeAndHistory();
+      } catch (error) { showRepoFilesError(error.message); }
+    };
+    $("#repoFileSearch").addEventListener("input", renderFileList);
+    $("#repoFilesReload").addEventListener("click", () => {
+      if (!hasEditorChanges() || confirm("Descartar as alterações locais não commitadas e recarregar a branch?")) loadTreeAndHistory();
+    });
+    branchSelect.addEventListener("change", () => {
+      if (!hasEditorChanges() || confirm("Descartar as alterações locais não commitadas e trocar de branch?")) loadTreeAndHistory();
+    });
+    $("#repoFileNew").addEventListener("click", () => {
+      if (hasEditorChanges() && !confirm("Descartar as alterações locais não commitadas e iniciar outro arquivo?")) return;
+      resetEditor(); state.mode = "new"; pathInput.disabled = false; pathInput.readOnly = false; contentInput.disabled = false;
+      pathInput.focus(); $("#repoEditorHeading").textContent = "Novo arquivo"; deleteButton.classList.add("d-none");
+      contentInput.value = ""; scheduleDiff();
+    });
+    pathInput.addEventListener("input", scheduleDiff);
+    contentInput.addEventListener("input", scheduleDiff);
+    contentInput.addEventListener("keydown", (event) => {
+      if (event.key === "Tab" && !contentInput.disabled) {
+        event.preventDefault(); const start = contentInput.selectionStart; const end = contentInput.selectionEnd;
+        contentInput.setRangeText("    ", start, end, "end"); scheduleDiff();
+      }
+    });
+    deleteButton.addEventListener("click", () => {
+      if (state.mode === "new") return;
+      if (state.deleted) { state.deleted = false; deleteButton.innerHTML = '<i class="bi bi-trash"></i> Marcar para exclusão'; }
+      else if (confirm(`Marcar ${state.path} para exclusão neste commit?`)) { state.deleted = true; deleteButton.innerHTML = '<i class="bi bi-arrow-counterclockwise"></i> Cancelar exclusão'; }
+      updateDiff();
+    });
+    saveButton.addEventListener("click", async () => {
+      const path = pathInput.value.trim();
+      const message = $("#repoCommitMessage").value.trim();
+      if (!path || !message) { showRepoFilesError("Informe o caminho do arquivo e a mensagem do commit."); return; }
+      const change = state.deleted ? { path, action: "delete" } : { path, action: "upsert", content: contentInput.value };
+      saveButton.disabled = true; clearRepoFilesError();
+      updateOperationProgress("repoEditorProgress", "Criando blobs, árvore e commit no GitHub");
+      try {
+        await repoApi("commit", { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify({ branch: branchSelect.value, expected_sha: state.headSha, message, changes: [change] }) });
+        hideOperationProgress("repoEditorProgress");
+        $("#repoCommitMessage").value = "Atualizar arquivos pelo GitHub Analytics";
+        await loadTreeAndHistory();
+        if (!state.deleted && state.files.some((file) => file.path === path)) await openFile(path);
+      } catch (error) { hideOperationProgress("repoEditorProgress"); showRepoFilesError(error.message); saveButton.disabled = false; }
+    });
+    loadBranches();
+  }
+
   // ---------------------------------------------------------------- tema
   const themeBtn = $("#themeToggle");
   if (themeBtn) {
