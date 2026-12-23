@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ repo.name }} · GitHub Analytics{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary btn-sm" title="Voltar"><i class="bi bi-arrow-left"></i></a>
+  <h1 class="h4 mb-0">📁 {{ repo.name }}</h1>
+  <span class="badge text-bg-secondary"><i class="bi bi-clock-history"></i> {{ payload.collected_at|dt }}</span>
+</div>
+<div class="card"><div class="card-body">
+  {% set r = repo %}
+  {% set on_page = true %}
+  {% include "_repo_stats.html" %}
+</div></div>
+{% endblock %}
+{% block chartjs %}<script src="{{ url_for('static', filename='vendor/chartjs/chart.umd.min.js') }}"></script>{% endblock %}
+{% block scripts %}<script>window.GA = {autoRefresh: 0, page: "repository"};</script>{% endblock %}

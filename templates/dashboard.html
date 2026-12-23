@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% from "_macros.html" import delta %}
+{% block title %}Dashboard · GitHub Analytics{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+  <h1 class="h4 mb-0">📊 <span class="text-body-secondary">@{{ user }}</span></h1>
+  {% if payload %}
+    <span class="badge text-bg-secondary" title="Última coleta"><i class="bi bi-clock-history"></i> {{ payload.collected_at|dt }}</span>
+    <span class="badge text-bg-{{ 'success' if payload.authenticated else 'warning' }}" title="{{ 'Autenticado com token' if payload.authenticated else 'Sem token' }}"><i class="bi bi-key"></i> {{ 'token' if payload.authenticated else 'sem token' }}</span>
+  {% endif %}
+  <div class="ms-auto d-flex gap-2">
+    <div class="dropdown">
+      <button class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" title="Comparar com"><i class="bi bi-arrow-left-right"></i> <span class="d-none d-sm-inline">vs {{ compare|selectattr('days', 'equalto', cmp_days)|map(attribute='label')|first }}</span></button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        {% for c in compare %}<li><a class="dropdown-item {{ 'active' if c.days == cmp_days }}" href="{{ url_for('dashboard', cmp=c.days) }}">{{ c.label }}</a></li>{% endfor %}
+      </ul>
+    </div>
+    <form method="post" action="{{ url_for('refresh') }}" id="refreshForm" class="m-0">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-primary" id="refreshBtn" title="Atualizar agora"><i class="bi bi-arrow-repeat"></i> <span class="d-none d-sm-inline">Atualizar</span></button>
+    </form>
+  </div>
+</div>
+
+{% if error %}
+  <div class="alert alert-{{ 'warning' if payload else 'danger' }}">
+    <i class="bi bi-exclamation-triangle"></i> {{ error }}
+    {% if payload %} Mostrando os últimos dados coletados.{% else %} <a href="{{ url_for('settings_page') }}" class="alert-link">Revisar configurações ⚙️</a>{% endif %}
+  </div>
+{% endif %}
+
+{% if not payload %}
+  <div class="text-center text-body-secondary py-5">
+    <div class="display-4">📭</div>
+    <p class="mt-2">Sem dados ainda. Confira o usuário e o token em <a href="{{ url_for('settings_page') }}">⚙️ Configurações</a> e clique em 🔄 Atualizar.</p>
+  </div>
+{% else %}
+
+{% for w in payload.warnings %}<div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-circle"></i> {{ w }}</div>{% endfor %}
+
+<div class="small text-body-secondary mb-3">
+  <i class="bi bi-info-circle"></i>
+  O GitHub só guarda 14 dias de Traffic (views e clones) na API. O app acumula cada dia a cada coleta{% if traffic_since %} (desde {{ traffic_since|dt }}){% endif %}; visitantes únicos valem por janela de 14 dias e não somam entre repositórios.
+  {% if baseline %}Variações vs {{ baseline.taken_at|dt }}.{% else %}Variações aparecem a partir da próxima coleta.{% endif %}
+</div>
+
+<div class="row g-3 mb-4">
+  {% for c in cards %}
+  <div class="col-6 col-md-4 col-lg-3 col-xxl-2">
+    <div class="card kpi h-100"><div class="card-body py-3">
+      <div class="kpi-label" title="{{ c.label }}"><button type="button" class="help-button" data-help-key="{{ c.key }}" aria-label="Ajuda sobre {{ c.label }}" title="O que significa {{ c.label }}?">?</button> {{ c.emoji }} <span>{{ c.label }}</span></div>
+      <div class="kpi-value">{{ c.value|num }}</div>
+      <div class="kpi-delta">{{ delta(c.delta) }}</div>
+    </div></div>
+  </div>
+  {% endfor %}
+</div>
+
+{% set ch = S.charts %}
+{% if ch %}
+<div class="row g-3 mb-4">
+  {% if 'stars' in ch %}<div class="col-lg-6"><div class="card h-100"><div class="card-header">⭐ 🍴 Top {{ S.ranking_size }} <button type="button" class="help-button" data-help-key="chart_stars" aria-label="Ajuda sobre o gráfico de Stars e Forks">?</button></div><div class="card-body"><div class="chart-box"><canvas id="chart-stars"></canvas></div></div></div></div>{% endif %}
+  {% if 'traffic' in ch %}<div class="col-lg-6"><div class="card h-100"><div class="card-header">👁️ 📥 Top {{ S.ranking_size }} (14d) <button type="button" class="help-button" data-help-key="chart_traffic" aria-label="Ajuda sobre o gráfico de tráfego">?</button></div><div class="card-body"><div class="chart-box"><canvas id="chart-traffic"></canvas></div></div></div></div>{% endif %}
+  {% if 'history' in ch %}<div class="col-lg-8"><div class="card h-100"><div class="card-header">🕒 Histórico <button type="button" class="help-button" data-help-key="chart_history" aria-label="Ajuda sobre o histórico">?</button></div><div class="card-body"><div class="chart-box"><canvas id="chart-history"></canvas></div></div></div></div>{% endif %}
+  {% if 'languages' in ch %}<div class="col-lg-4"><div class="card h-100"><div class="card-header">💻 Linguagens <button type="button" class="help-button" data-help-key="chart_languages" aria-label="Ajuda sobre linguagens">?</button></div><div class="card-body"><div class="chart-box"><canvas id="chart-lang"></canvas></div></div></div></div>{% endif %}
+  {% if 'daily' in ch %}<div class="col-12"><div class="card h-100"><div class="card-header">📅 Traffic diário acumulado <button type="button" class="help-button" data-help-key="chart_daily" aria-label="Ajuda sobre o tráfego diário">?</button></div><div class="card-body"><div class="chart-box"><canvas id="chart-daily"></canvas></div></div></div></div>{% endif %}
+</div>
+{% endif %}
+
+{% if rankings %}
+<div class="row g-3 mb-4">
+  {% for rk in rankings %}
+  <div class="col-md-6 col-xl">
+    <div class="card h-100"><div class="card-header">{{ rk.emoji }} {{ rk.label }} <button type="button" class="help-button" data-help-key="rank_{{ rk.key }}" aria-label="Ajuda sobre ranking de {{ rk.label }}">?</button></div>
+      <ul class="list-group list-group-flush">
+        {% for it in rk['items'] %}
+        <li class="list-group-item rank-item">
+          <div class="d-flex justify-content-between gap-2">
+            <a href="#repoAccordion" class="text-truncate text-decoration-none" data-open-repo="{{ it.name }}">{{ loop.index }}. {{ it.name }}</a>
+            <span class="fw-semibold text-nowrap">{{ it.value|ago if rk.key == 'activity' else it.value|num }}</span>
+          </div>
+          {% if it.pct is not none %}<div class="rank-bar"><span style="width: {{ it.pct }}%"></span></div>{% endif %}
+        </li>
+        {% else %}<li class="list-group-item text-body-secondary small">—</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="repositories">
+  <h2 class="h5 mb-0">💻 Repositórios <button type="button" class="help-button" data-help-key="repos" aria-label="Ajuda sobre repositórios">?</button> <span class="badge text-bg-secondary" id="repoCount">{{ repos|length }}/{{ repos|length }}</span></h2>
+  <div class="ms-auto d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-sm btn-success" data-repo-action="create"><i class="bi bi-plus-lg"></i> Novo repositório</button>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#repoUploadModal"><i class="bi bi-upload"></i> Enviar pasta</button>
+    <div class="input-group input-group-sm repo-search">
+      <span class="input-group-text"><i class="bi bi-search"></i></span>
+      <input type="search" class="form-control" id="repoSearch" placeholder="Buscar…" aria-label="Pesquisar repositórios">
+    </div>
+    <div class="btn-group btn-group-sm" role="group" aria-label="Ordenar">
+      {% for so in sorts %}<button type="button" class="btn btn-outline-secondary {{ 'active' if so.key == s.default_sort }}" data-sort="{{ so.key }}" title="Ordenar por {{ so.label }}">{{ so.emoji }}</button>{% endfor %}
+    </div>
+    <div class="btn-group btn-group-sm">
+      <button type="button" class="btn btn-outline-secondary" id="expandAll" title="Expandir todos"><i class="bi bi-arrows-expand"></i></button>
+      <button type="button" class="btn btn-outline-secondary" id="collapseAll" title="Recolher todos"><i class="bi bi-arrows-collapse"></i></button>
+    </div>
+  </div>
+</div>
+
+<div class="accordion mb-3" id="repoAccordion">
+  {% for r in repos %}
+  {% set first_open = s.open_first and loop.first %}
+  <div class="accordion-item repo-item" data-name="{{ r.name }}" data-search="{{ (r.name ~ ' ' ~ (r.description or '') ~ ' ' ~ (r.language or ''))|lower }}"
+       data-stars="{{ r.stars or 0 }}" data-forks="{{ r.forks or 0 }}" data-views="{{ r.views or 0 }}" data-clones="{{ r.clones or 0 }}" data-activity="{{ r.pushed_at or '' }}">
+    <h2 class="accordion-header">
+      <button class="accordion-button {{ '' if first_open else 'collapsed' }}" type="button" data-bs-toggle="collapse" data-bs-target="#repo-{{ loop.index }}" aria-expanded="{{ 'true' if first_open else 'false' }}">
+        <span class="repo-head">
+          <span class="repo-title">
+            <span class="fw-semibold">📁 {{ r.name }}</span>
+            {% if r.private %}<span title="Privado">🔒</span>{% endif %}{% if r.fork %}<span title="Fork">🍴</span>{% endif %}{% if r.archived %}<span title="Arquivado">📦</span>{% endif %}
+            {% if s.show_descriptions and r.description %}<small class="repo-desc">{{ r.description }}</small>{% endif %}
+          </span>
+          <span class="chips">
+            <span class="chip" title="Stars">⭐ {{ r.stars|num }}</span>
+            <span class="chip" title="Forks">🍴 {{ r.forks|num }}</span>
+            <span class="chip" title="Views (14d)">👁️ {{ r.views|num }}</span>
+            <span class="chip" title="Visitantes únicos (14d)">👤 {{ r.views_uniques|num }}</span>
+            <span class="chip" title="Clones (14d)">📥 {{ r.clones|num }}</span>
+            <span class="chip" title="Clonadores únicos (14d)">👥 {{ r.clones_uniques|num }}</span>
+            <span class="chip" title="Linguagem principal">💻 {{ r.language or '—' }}</span>
+          </span>
+        </span>
+      </button>
+      <span class="repo-actions">
+        <button type="button" class="btn btn-sm btn-outline-success" data-repo-action="upload" data-repo-name="{{ r.name }}" title="Enviar ou atualizar arquivos em {{ r.name }}" aria-label="Enviar ou atualizar arquivos em {{ r.name }}"><i class="bi bi-upload"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-primary" data-repo-action="edit" data-repo-name="{{ r.name }}" data-repo-description="{{ r.description or '' }}" data-repo-private="{{ 'true' if r.private else 'false' }}" title="Editar {{ r.name }}" aria-label="Editar {{ r.name }}"><i class="bi bi-pencil"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-danger" data-repo-action="delete" data-repo-name="{{ r.name }}" title="Excluir {{ r.name }}" aria-label="Excluir {{ r.name }}"><i class="bi bi-trash"></i></button>
+      </span>
+    </h2>
+    <div id="repo-{{ loop.index }}" class="accordion-collapse collapse {{ 'show' if first_open }}">
+      <div class="accordion-body">{% include "_repo_stats.html" %}</div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<div class="text-center text-body-secondary py-4 d-none" id="noRepoMatch">🔍 Nenhum repositório encontrado.</div>
+
+<div class="modal fade" id="repoUploadModal" tabindex="-1" aria-labelledby="repoUploadTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form id="repoUploadForm">
+    <div class="modal-header"><h2 class="modal-title fs-5" id="repoUploadTitle">Enviar pasta para o GitHub</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body"><div class="alert d-none" id="repoUploadAlert" role="alert"></div>
+      <div class="operation-progress d-none mb-3" id="repoUploadProgress"><div class="small text-body-secondary mb-1" data-progress-label></div><div class="progress" role="progressbar" aria-label="Progresso do envio"><div class="progress-bar"></div></div></div>
+      <label class="form-label" for="repoUploadTarget">Repositório de destino</label><select class="form-select mb-3" id="repoUploadTarget" required>
+        {% for r in repos %}<option value="{{ r.name }}">{{ r.name }}{{ ' · privado' if r.private else '' }}</option>{% endfor %}
+      </select>
+      <label class="form-label" for="repoUploadFiles">Pasta do computador</label>
+      <input type="file" class="form-control" id="repoUploadFiles" webkitdirectory directory multiple required>
+      <div class="form-text" id="repoUploadSummary">Os arquivos serão enviados à raiz do repositório, preservando as subpastas.</div>
+      <label class="form-label mt-3" for="repoUploadMessage">Mensagem do commit</label><input class="form-control" id="repoUploadMessage" maxlength="200" value="Adicionar arquivos pelo GitHub Analytics">
+      <div class="small text-body-secondary mt-3">Até 200 arquivos, 20 MB por arquivo e 25 MB no total por envio. Arquivos novos serão adicionados e caminhos existentes serão atualizados. Arquivos do repositório que não estiverem na pasta selecionada serão mantidos.</div>
+    </div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary" id="repoUploadSubmit"><i class="bi bi-upload"></i> Enviar e criar commit</button></div>
+  </form></div></div>
+</div>
+
+<div class="modal fade" id="repoManagerModal" tabindex="-1" aria-labelledby="repoManagerTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form id="repoManagerForm">
+    <div class="modal-header"><h2 class="modal-title fs-5" id="repoManagerTitle">Novo repositório</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body"><div class="alert d-none" id="repoManagerAlert" role="alert"></div>
+      <div class="operation-progress d-none mb-3" id="repoManagerProgress"><div class="small text-body-secondary mb-1" data-progress-label></div><div class="progress" role="progressbar" aria-label="Progresso da operação"><div class="progress-bar"></div></div></div>
+      <label class="form-label" for="repoManagerName">Nome</label><input class="form-control mb-3" id="repoManagerName" maxlength="100" pattern="[A-Za-z0-9._-]+" required>
+      <label class="form-label" for="repoManagerDescription">Descrição</label><textarea class="form-control mb-3" id="repoManagerDescription" maxlength="350" rows="3"></textarea>
+      <div class="form-check mb-2"><input class="form-check-input" id="repoManagerPrivate" type="checkbox"><label class="form-check-label" for="repoManagerPrivate">Repositório privado</label></div>
+      <div class="form-check" id="repoManagerInitWrap"><input class="form-check-input" id="repoManagerInit" type="checkbox" checked><label class="form-check-label" for="repoManagerInit">Criar com README inicial</label></div>
+      <div id="repoManagerFolderWrap" class="border-top mt-3 pt-3">
+        <label class="form-label" for="repoManagerFolder">Pasta inicial do projeto <span class="text-body-secondary">(opcional)</span></label>
+        <input type="file" class="form-control" id="repoManagerFolder" webkitdirectory directory multiple>
+        <div class="form-text" id="repoManagerFolderSummary">Você pode escolher uma pasta para enviar ao novo repositório assim que ele for criado. Até 200 arquivos, 20 MB por arquivo e 25 MB no total.</div>
+      </div>
+      <div class="small text-body-secondary mt-3">As alterações são aplicadas diretamente na conta GitHub configurada e exigem um token com as permissões necessárias.</div>
+    </div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary" id="repoManagerSubmit">Criar</button></div>
+  </form></div></div>
+</div>
+<div class="modal fade" id="repoDeleteModal" tabindex="-1" aria-labelledby="repoDeleteTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content"><form id="repoDeleteForm">
+    <div class="modal-header"><h2 class="modal-title fs-5" id="repoDeleteTitle">Excluir repositório</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body"><div class="alert alert-danger">A exclusão é permanente e remove o repositório do GitHub.</div><div class="alert d-none" id="repoDeleteAlert" role="alert"></div>
+      <div class="operation-progress d-none mb-3" id="repoDeleteProgress"><div class="small text-body-secondary mb-1" data-progress-label></div><div class="progress" role="progressbar" aria-label="Progresso da exclusão"><div class="progress-bar"></div></div></div>
+      <p>Para confirmar, digite <strong id="repoDeleteExpected"></strong>.</p><input class="form-control" id="repoDeleteName" autocomplete="off" required></div>
+    <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-danger" id="repoDeleteSubmit" disabled>Excluir permanentemente</button></div>
+  </form></div></div>
+</div>
+
+<div class="small text-body-secondary text-end mb-4">
+  🔌 API: {{ payload.rate.remaining if payload.rate.remaining is not none else '—' }}/{{ payload.rate.limit if payload.rate.limit is not none else '—' }} restantes · {{ payload.calls }} chamadas · {{ payload.cache_hits }} do cache
+</div>
+
+<div class="modal fade" id="dashboardHelpModal" tabindex="-1" aria-labelledby="dashboardHelpTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+    <div class="modal-header"><h2 class="modal-title fs-5" id="dashboardHelpTitle">Sobre esta métrica</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button></div>
+    <div class="modal-body" id="dashboardHelpBody"></div>
+    <div class="modal-footer"><button type="button" class="btn btn-primary" data-bs-dismiss="modal">Entendi</button></div>
+  </div></div>
+</div>
+
+<script id="chart-data" type="application/json">{{ charts|tojson }}</script>
+{% endif %}
+{% endblock %}
+
+{% block chartjs %}<script src="{{ url_for('static', filename='vendor/chartjs/chart.umd.min.js') }}"></script>{% endblock %}
+{% block scripts %}<script>window.GA = {autoRefresh: {{ S.auto_refresh_min }}, page: "dashboard"};</script>{% endblock %}

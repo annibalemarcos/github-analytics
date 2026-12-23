@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Configurações · GitHub Analytics{% endblock %}
+{% block content %}
+<h1 class="h4 mb-3">⚙️ Configurações</h1>
+
+<form method="post" action="{{ url_for('settings_page') }}" id="settingsForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="row g-3">
+
+    <div class="col-lg-6"><div class="card h-100"><div class="card-header">🐙 GitHub</div><div class="card-body">
+      <label class="form-label" for="github_user">Usuário</label>
+      <div class="input-group mb-3"><span class="input-group-text">@</span>
+        <input class="form-control" id="github_user" name="github_user" value="{{ S.github_user }}" required maxlength="39" pattern="[A-Za-z0-9][A-Za-z0-9-]*"></div>
+
+      <label class="form-label" for="github_token">Token</label>
+      <div class="input-group mb-1">
+        <span class="input-group-text"><i class="bi bi-key"></i></span>
+        <input type="password" class="form-control" id="github_token" name="github_token" autocomplete="new-password" placeholder="{{ token_hint or 'nenhum token salvo' }}">
+        <button class="btn btn-outline-secondary" type="button" id="toggleToken" title="Mostrar/ocultar o que você digitou"><i class="bi bi-eye"></i></button>
+      </div>
+      <div class="form-text mb-2">Em branco = mantém o token salvo. O token completo nunca é exibido. Para Traffic, use token clássico com escopo <code>repo</code> ou fine-grained com <em>Administration: Read</em> (e Metadata/Contents: Read), conforme a documentação do GitHub.</div>
+      {% if token_hint %}<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="clear_token" name="clear_token" value="1"><label class="form-check-label" for="clear_token">🗑️ Remover token salvo</label></div>{% endif %}
+
+      <button type="button" class="btn btn-outline-primary" id="btnTest"><i class="bi bi-plug"></i> Testar conexão</button>
+      <div id="testResult" class="mt-3 d-none"></div>
+    </div></div></div>
+
+    <div class="col-lg-6"><div class="card h-100"><div class="card-header">🔄 Coleta e atualização</div><div class="card-body">
+      <label class="form-label">Métricas coletadas</label>
+      {% for m in metrics %}
+      <div class="form-check"><input class="form-check-input" type="checkbox" name="metrics" value="{{ m.key }}" id="m-{{ m.key }}" {{ 'checked' if m.key in S.metrics }}>
+        <label class="form-check-label" for="m-{{ m.key }}">{{ m.emoji }} {{ m.label }} <span class="text-body-secondary small">· {{ m.hint }}</span></label></div>
+      {% endfor %}
+      <div class="row g-3 mt-1">
+        <div class="col-sm-6"><label class="form-label" for="auto_refresh_min">⏱️ Atualização automática (min)</label>
+          <input type="number" class="form-control" id="auto_refresh_min" name="auto_refresh_min" min="0" max="1440" value="{{ S.auto_refresh_min }}">
+          <div class="form-text">0 = desligada. Mínimo 5. Roda em segundo plano enquanto o app estiver aberto.</div></div>
+        <div class="col-sm-6"><label class="form-label" for="cache_ttl_min">🗄️ Cache (min)</label>
+          <input type="number" class="form-control" id="cache_ttl_min" name="cache_ttl_min" min="1" max="240" value="{{ S.cache_ttl_min }}">
+          <div class="form-text">Ao recarregar a página, os dados só são buscados de novo depois desse tempo.</div></div>
+      </div>
+      <div class="form-check mt-3"><input class="form-check-input" type="checkbox" name="include_forks" value="1" id="include_forks" {{ 'checked' if S.include_forks }}><label class="form-check-label" for="include_forks">🍴 Incluir repositórios que são forks</label></div>
+      <div class="form-check"><input class="form-check-input" type="checkbox" name="include_archived" value="1" id="include_archived" {{ 'checked' if S.include_archived }}><label class="form-check-label" for="include_archived">📦 Incluir repositórios arquivados</label></div>
+    </div></div></div>
+
+    <div class="col-lg-6"><div class="card h-100"><div class="card-header">🧩 Dashboard</div><div class="card-body">
+      <label class="form-label">Cards</label>
+      <div class="row row-cols-2 mb-3">
+        {% for c in cards %}<div class="col"><div class="form-check"><input class="form-check-input" type="checkbox" name="cards" value="{{ c.key }}" id="c-{{ c.key }}" {{ 'checked' if c.key in S.cards }}><label class="form-check-label" for="c-{{ c.key }}">{{ c.emoji }} {{ c.label }}</label></div></div>{% endfor %}
+      </div>
+      <label class="form-label">Gráficos</label>
+      {% for c in charts %}<div class="form-check"><input class="form-check-input" type="checkbox" name="charts" value="{{ c.key }}" id="g-{{ c.key }}" {{ 'checked' if c.key in S.charts }}><label class="form-check-label" for="g-{{ c.key }}">{{ c.emoji }} {{ c.label }}</label></div>{% endfor %}
+      <label class="form-label mt-3">Rankings</label>
+      {% for c in rankings %}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="rankings" value="{{ c.key }}" id="r-{{ c.key }}" {{ 'checked' if c.key in S.rankings }}><label class="form-check-label" for="r-{{ c.key }}">{{ c.emoji }} {{ c.label }}</label></div>{% endfor %}
+      <div class="mt-3"><label class="form-label" for="ranking_size">🏆 Repositórios nos rankings e gráficos</label>
+        <input type="number" class="form-control" id="ranking_size" name="ranking_size" min="3" max="20" value="{{ S.ranking_size }}"></div>
+    </div></div></div>
+
+    <div class="col-lg-6"><div class="card h-100"><div class="card-header">🎨 Exibição</div><div class="card-body">
+      <div class="row g-3">
+        <div class="col-sm-6"><label class="form-label" for="theme">🌗 Tema</label>
+          <select class="form-select" id="theme" name="theme"><option value="light" {{ 'selected' if S.theme == 'light' }}>☀️ Claro</option><option value="dark" {{ 'selected' if S.theme == 'dark' }}>🌙 Escuro</option></select></div>
+        <div class="col-sm-6"><label class="form-label" for="default_sort">↕️ Ordem inicial dos repositórios</label>
+          <select class="form-select" id="default_sort" name="default_sort">{% for so in sorts %}<option value="{{ so.key }}" {{ 'selected' if so.key == S.default_sort }}>{{ so.emoji }} {{ so.label }}</option>{% endfor %}</select></div>
+        <div class="col-sm-6"><label class="form-label" for="compare_days">⏱ Comparar variações com</label>
+          <select class="form-select" id="compare_days" name="compare_days">{% for c in compare %}<option value="{{ c.days }}" {{ 'selected' if c.days == S.compare_days }}>{{ c.label }}</option>{% endfor %}</select></div>
+      </div>
+      <div class="form-check mt-3"><input class="form-check-input" type="checkbox" name="show_descriptions" value="1" id="show_descriptions" {{ 'checked' if S.show_descriptions }}><label class="form-check-label" for="show_descriptions">📝 Mostrar descrição no cabeçalho de cada repositório</label></div>
+      <div class="form-check"><input class="form-check-input" type="checkbox" name="open_first" value="1" id="open_first" {{ 'checked' if S.open_first }}><label class="form-check-label" for="open_first">📂 Abrir o primeiro repositório ao carregar</label></div>
+    </div></div></div>
+
+  </div>
+
+  <div class="d-flex flex-wrap gap-2 mt-4">
+    <button class="btn btn-primary" type="submit"><i class="bi bi-check2-circle"></i> Salvar</button>
+    <button class="btn btn-outline-primary" type="button" id="btnTest2"><i class="bi bi-plug"></i> Testar conexão</button>
+  </div>
+</form>
+
+<div class="row g-3 mt-2">
+  <div class="col-lg-6"><div class="card h-100"><div class="card-header">🔐 Senha de acesso</div><div class="card-body">
+    <form method="post" action="{{ url_for('settings_password') }}" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="password" class="form-control mb-2" name="current" placeholder="Senha atual" required>
+      <input type="password" class="form-control mb-2" name="new" placeholder="Nova senha (mín. 8)" minlength="8" required>
+      <input type="password" class="form-control mb-3" name="new2" placeholder="Repita a nova senha" minlength="8" required>
+      <button class="btn btn-outline-secondary"><i class="bi bi-shield-lock"></i> Alterar senha</button>
+    </form>
+  </div></div></div>
+  <div class="col-lg-6"><div class="card h-100"><div class="card-header">♻️ Restaurar padrões</div><div class="card-body">
+    <p class="small text-body-secondary">Volta métricas, cards, gráficos, rankings, tema e demais preferências ao padrão. Usuário, token e senha são mantidos.</p>
+    <form method="post" action="{{ url_for('settings_reset') }}" data-confirm="Restaurar todas as preferências para o padrão?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline-danger"><i class="bi bi-arrow-counterclockwise"></i> Restaurar padrões</button>
+    </form>
+  </div></div></div>
+</div>
+{% endblock %}
+{% block scripts %}<script>window.GA = {autoRefresh: 0, page: "settings"};</script>{% endblock %}

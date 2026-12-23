@@ -1,0 +1,11 @@
+{% macro delta(d) %}{% if d %}{% if d.diff > 0 %}<span class="delta up" title="antes: {{ d.old|num }}">▲ +{{ d.diff|num }}{% if d.pct is not none %} ({{ d.pct|pct }}){% endif %}</span>{% elif d.diff < 0 %}<span class="delta down" title="antes: {{ d.old|num }}">▼ {{ d.diff|num }}{% if d.pct is not none %} ({{ d.pct|pct }}){% endif %}</span>{% else %}<span class="delta flat" title="antes: {{ d.old|num }}">＝ 0</span>{% endif %}{% endif %}{% endmacro %}
+
+{% macro stat(emoji, label, value, d=none) %}
+<div class="col-6 col-sm-4 col-lg-3 col-xl">
+  <div class="stat-box" title="{{ label }}">
+    <div class="stat-label">{{ emoji }} <span>{{ label }}</span></div>
+    <div class="stat-value">{{ value|num }}</div>
+    <div class="stat-delta">{{ delta(d) }}</div>
+  </div>
+</div>
+{% endmacro %}

@@ -1,0 +1,93 @@
+{% from "_macros.html" import delta, stat %}
+{% set dl = r.delta %}
+<div class="repo-stats">
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    {% if r.description %}<span class="text-body-secondary">{{ r.description }}</span>{% else %}<span class="text-body-tertiary fst-italic">sem descrição</span>{% endif %}
+    <span class="ms-auto d-flex gap-2">
+      <a class="btn btn-sm btn-outline-secondary" href="{{ r.url }}" target="_blank" rel="noopener" title="Abrir no GitHub"><i class="bi bi-github"></i></a>
+      {% if not on_page %}<a class="btn btn-sm btn-outline-primary" href="{{ url_for('repository', name=r.name) }}" title="Página do repositório"><i class="bi bi-box-arrow-up-right"></i></a>{% endif %}
+    </span>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2 mb-3 small">
+    {% if r.language %}<span class="badge text-bg-primary">💻 {{ r.language }}</span>{% endif %}
+    {% if r.license %}<span class="badge text-bg-secondary">📜 {{ r.license }}</span>{% endif %}
+    {% if r.default_branch %}<span class="badge text-bg-secondary"><i class="bi bi-diagram-3"></i> {{ r.default_branch }}</span>{% endif %}
+    {% if r.private %}<span class="badge text-bg-warning">🔒 privado</span>{% endif %}
+    {% if r.fork %}<span class="badge text-bg-info">🍴 fork</span>{% endif %}
+    {% if r.archived %}<span class="badge text-bg-dark">📦 arquivado</span>{% endif %}
+    {% if r.is_new %}<span class="badge text-bg-success">🆕 novo desde a comparação</span>{% endif %}
+  </div>
+
+  <div class="row g-2 mb-3">
+    {{ stat('⭐', 'Stars', r.stars, dl.stars if dl else none) }}
+    {{ stat('🍴', 'Forks', r.forks, dl.forks if dl else none) }}
+    {{ stat('👀', 'Watchers', r.watchers, dl.watchers if dl else none) }}
+    {{ stat('🐞', 'Issues abertas', r.open_issues, dl.open_issues if dl else none) }}
+    {{ stat('🏷️', 'Releases', r.releases, dl.releases if dl else none) }}
+    {{ stat('🧾', 'Commits', r.commits, dl.commits if dl else none) }}
+    {{ stat('👥', 'Contributors', r.contributors, dl.contributors if dl else none) }}
+  </div>
+
+  {% if r.traffic == 'ok' %}
+  <div class="row g-2 mb-2">
+    {{ stat('👁️', 'Views 14d', r.views, dl.views if dl else none) }}
+    {{ stat('👤', 'Visitantes 14d', r.views_uniques, dl.views_uniques if dl else none) }}
+    {{ stat('📥', 'Clones 14d', r.clones, dl.clones if dl else none) }}
+    {{ stat('🧑‍💻', 'Clonadores 14d', r.clones_uniques, dl.clones_uniques if dl else none) }}
+  </div>
+  {% if r.acc_since %}
+  <div class="small text-body-secondary mb-3">📚 Acumulado pelo app desde {{ r.acc_since|dt }}: 👁️ {{ r.acc_views|num }} · 📥 {{ r.acc_clones|num }}</div>
+  {% endif %}
+  {% else %}
+  <div class="alert alert-secondary py-2 small mb-3">
+    {% if r.traffic == 'no_token' %}🔑 Traffic exige um token com permissão no repositório. Configure em ⚙️ Configurações.
+    {% elif r.traffic == 'forbidden' %}🔒 Sem permissão para ver o Traffic deste repositório.
+    {% elif r.traffic == 'error' %}⚠️ Falha ao coletar o Traffic. Tente atualizar.
+    {% else %}⚙️ Coleta de Traffic desativada nas configurações.{% endif %}
+  </div>
+  {% endif %}
+
+  {% if r.languages %}
+  <div class="mb-3">
+    <div class="progress lang-bar" role="progressbar" aria-label="Linguagens">
+      {% for l in r.languages %}<div class="progress-bar" style="width: {{ l.pct }}%; background: {{ PALETTE[loop.index0 % PALETTE|length] }}" title="{{ l.name }} {{ l.pct|pct }} · {{ l.bytes|bytes }}"></div>{% endfor %}
+    </div>
+    <div class="small mt-1 d-flex flex-wrap gap-3">
+      {% for l in r.languages[:8] %}<span><span class="dot" style="background: {{ PALETTE[loop.index0 % PALETTE|length] }}"></span>{{ l.name }} <span class="text-body-secondary">{{ l.pct|pct }}</span></span>{% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% include "_traffic_explorer.html" %}
+
+  <div class="d-flex flex-wrap gap-3 small text-body-secondary mb-3">
+    <span title="Criado em">📅 {{ r.created_at|dt }}</span>
+    <span title="Atualizado em">🔄 {{ r.updated_at|dt }}</span>
+    <span title="Último push">🚀 {{ r.pushed_at|dt }} ({{ r.pushed_at|ago }})</span>
+  </div>
+
+  <div class="mb-3">
+    <div class="small fw-semibold mb-1">📈 Crescimento {% if baseline %}<span class="text-body-secondary fw-normal">vs {{ baseline.taken_at|dt }}</span>{% endif %}</div>
+    {% if baseline and dl %}
+    <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+      <thead><tr><th></th><th class="text-end">Antes</th><th class="text-end">Agora</th><th>Variação</th></tr></thead>
+      <tbody>
+        {% for emoji, field in [('⭐','stars'), ('🍴','forks'), ('👁️','views'), ('📥','clones')] %}
+        {% set d = dl[field] %}
+        <tr><td>{{ emoji }}</td><td class="text-end">{{ (d.old if d else none)|num }}</td><td class="text-end">{{ r[field]|num }}</td><td>{{ delta(d) }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <div class="small text-body-secondary">Ainda não há snapshot anterior para comparar. As variações aparecem a partir da próxima coleta.</div>
+    {% endif %}
+  </div>
+
+  <div class="repo-charts" data-repo="{{ r.name }}"{% if on_page %} data-autoload="1"{% endif %}>
+    <div class="row g-3">
+      <div class="col-md-6"><div class="small fw-semibold mb-1">🕒 Snapshots</div><div class="chart-box-sm"><canvas data-kind="snap"></canvas></div></div>
+      <div class="col-md-6"><div class="small fw-semibold mb-1">📅 Traffic por dia</div><div class="chart-box-sm"><canvas data-kind="daily"></canvas></div></div>
+    </div>
+  </div>
+</div>
